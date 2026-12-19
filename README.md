@@ -8,6 +8,8 @@ deleting, and logs every removal.
 > A [bitos.space](https://bitos.space) project · MIT licensed ·
 > cross-platform: macOS · Linux · WSL · Windows (Git Bash)
 
+[![CI](https://github.com/bitos-space/bitos-clean/actions/workflows/ci.yml/badge.svg)](https://github.com/bitos-space/bitos-clean/actions/workflows/ci.yml)
+
 ## Quick start
 
 ```bash
@@ -19,10 +21,29 @@ run **`bitos-clean.bat`** (Windows, needs Git Bash).
 
 ### Install as a CLI
 
+**macOS / Linux (Homebrew):**
+
 ```bash
+brew install bitos-space/tap/bitos-clean
+```
+
+**macOS / Linux / WSL / Windows\* (one-liner):**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/bitos-space/bitos-clean/main/install.sh | bash
+```
+
+**From source:**
+
+```bash
+git clone https://github.com/bitos-space/bitos-clean.git && cd bitos-clean
 ./install.sh                  # puts `bitos-clean` on your PATH
 bitos-clean                   # now works from anywhere
 ```
+
+\* Windows needs [Git Bash](https://git-scm.com) — run the one-liner inside it.
+
+All install methods: [docs/INSTALL.md](docs/INSTALL.md)
 
 ## Commands
 
@@ -99,8 +120,16 @@ bitos-clean/
 ├── tests/
 │   └── test_core.sh      # run: ./tests/test_core.sh
 ├── docs/
+│   ├── INSTALL.md        # install methods (brew, curl, source)
 │   ├── MODULES.md
 │   └── SAFETY.md
+├── Formula/
+│   └── bitos-clean.rb    # Homebrew formula (for the tap repo)
+├── scripts/
+│   └── bump-tap.sh       # auto-update tap formula on release
+├── .github/workflows/
+│   ├── ci.yml            # CI: test on macOS · Linux · Windows
+│   └── release.yml       # CD: tag v* → build → release → tap bump
 └── logs/                 # session logs (gitignored)
 ```
 
@@ -110,6 +139,13 @@ bitos-clean/
 ./tests/test_core.sh         # unit tests (safe — no deletions)
 bash -n bin/bitos-clean      # syntax check
 ./bitos-clean.sh --dry-run --clean all   # try everything safely
+```
+
+CI runs the tests on **macOS, Linux and Windows (Git Bash)** on every
+push/PR. To cut a release: commit, tag, push —
+
+```bash
+git tag v3.0.1 && git push origin v3.0.1   # CD: tests → tarball → GitHub Release → tap bump
 ```
 
 ## License

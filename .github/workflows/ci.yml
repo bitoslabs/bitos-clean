@@ -1,0 +1,69 @@
+# CI — test BitOS Clean on macOS, Linux & Windows (Git Bash)
+# Tests are safe: no deletions, no prompts.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    name: Test · ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # windows-latest runs steps inside Git Bash (bash shell),
+        # which is what bitos-clean requires on Windows.
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Syntax check (bash -n)
+        run: |
+          set -e
+          fail=0
+          check() { bash -n "$1" || { echo "✖ syntax error in $1"; fail=1; }; }
+          check bin/bitos-clean
+          check bitos-clean.sh
+          check bitos-clean.command
+          check install.sh
+          check uninstall.sh
+          for f in src/core/*.sh src/modules/*.sh tests/*.sh scripts/*.sh; do
+            [ -e "$f" ] && check "$f"
+          done
+          [ "$fail" = 0 ] && echo "✔ all shell files pass bash -n"
+
+      - name: Unit tests
+        run: ./tests/test_core.sh
+
+      - name: Smoke test (--version / --help)
+        run: |
+          ./bin/bitos-clean --version
+          ./bin/bitos-clean --help | grep -qi "bitos" && echo "✔ --help OK"
+
+  lint:
+    name: Lint · shellcheck (non-blocking)
+    runs-on: ubuntu-latest
+    continue-on-error: true # advisory only — warnings don't fail the build
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install shellcheck
+        run: sudo apt-get update && sudo apt-get install -y shellcheck
+
+      - name: Run shellcheck
+        run: |
+          shellcheck -S warning \
+            bin/bitos-clean bitos-clean.sh install.sh uninstall.sh \
+            src/core/*.sh src/modules/*.sh tests/*.sh scripts/*.sh \
+            || echo "⚠ shellcheck advisories (see log above)"

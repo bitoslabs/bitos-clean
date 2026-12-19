@@ -3,9 +3,26 @@
 # Installs a symlink into the first writable bin dir of:
 #   ~/.local/bin · /usr/local/bin · /opt/homebrew/bin
 # (falls back to copying if symlinking is unavailable)
+#
+# Local:  ./install.sh
+# Remote: curl -fsSL https://raw.githubusercontent.com/bitos-space/bitos-clean/main/install.sh | bash
 set -e
 
-DIR="$(cd "$(dirname "$0")" && pwd)"
+# ---------- remote mode (curl | bash) ----------
+# When piped into bash there is no script on disk, so download the repo
+# first, then re-run the real installer from the checkout.
+SELF="${BASH_SOURCE[0]:-$0}"
+if [ ! -f "$SELF" ]; then
+  REPO="${BC_REPO:-bitos-space/bitos-clean}"
+  TMP="$(mktemp -d)"
+  echo "▸ Downloading $REPO …"
+  curl -fsSL "https://codeload.github.com/$REPO/tar.gz/refs/heads/main" \
+    | tar -xz -C "$TMP" || { echo "error: could not download $REPO"; exit 1; }
+  echo "▸ Installing …"
+  exec bash "$TMP/${REPO#*/}-main/install.sh" "$@"
+fi
+
+DIR="$(cd "$(dirname "$SELF")" && pwd)"
 TARGET="$DIR/bin/bitos-clean"
 [ -f "$TARGET" ] || { echo "error: bin/bitos-clean not found"; exit 1; }
 chmod +x "$TARGET"

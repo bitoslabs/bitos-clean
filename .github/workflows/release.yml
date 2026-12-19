@@ -1,0 +1,80 @@
+# CD — build & publish a release on every version tag (v*.*.*)
+#  1. runs the test suite (ubuntu + macos + windows)
+#  2. builds dist/bitos-clean-<version>.tar.gz (+ .sha256)
+#  3. creates a GitHub Release with the tarball + install.sh attached
+#  4. optionally updates the Homebrew tap (see docs/INSTALL.md)
+
+name: Release
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: Test · ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unit tests
+        run: ./tests/test_core.sh
+      - name: Smoke test
+        run: |
+          ./bin/bitos-clean --version
+          bash -n bin/bitos-clean
+
+  release:
+    name: Build & publish release
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Build release tarball
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          mkdir -p dist
+          # everything needed at runtime, under a top-level bitos-clean-<ver>/ dir
+          tar -czf "dist/bitos-clean-${VERSION}.tar.gz" \
+            --transform "s,^,bitos-clean-${VERSION}/," \
+            bin src tests docs \
+            install.sh uninstall.sh \
+            bitos-clean.sh bitos-clean.command bitos-clean.bat \
+            README.md LICENSE
+          sha256sum "dist/bitos-clean-${VERSION}.tar.gz" \
+            > "dist/bitos-clean-${VERSION}.tar.gz.sha256"
+          echo "✔ built:"; ls -la dist/
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/bitos-clean-*.tar.gz
+            dist/bitos-clean-*.tar.gz.sha256
+            install.sh
+
+      # ---- optional: Homebrew tap bump --------------------------------
+      # Requires (Settings → Secrets/Variables → Actions):
+      #   variable  HOMEBREW_TAP_REPO  e.g. "bitos-space/homebrew-tap"
+      #   secret    HOMEBREW_TAP_TOKEN  a PAT with 'repo' scope on the tap
+      - name: Update Homebrew tap
+        if: ${{ vars.HOMEBREW_TAP_REPO != '' }}
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          HOMEBREW_TAP_REPO: ${{ vars.HOMEBREW_TAP_REPO }}
+        run: |
+          git clone "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/${HOMEBREW_TAP_REPO}.git" /tmp/tap
+          ./scripts/bump-tap.sh "${GITHUB_REF_NAME#v}" dist/bitos-clean-*.tar.gz /tmp/tap
+          echo "✔ tap updated: brew install bitos-space/tap/bitos-clean"
