@@ -1,0 +1,8 @@
+# runtime output — never commit
+logs/*.log
+
+# editor / OS noise
+.DS_Store
+*.swp
+.idea/
+.vscode/

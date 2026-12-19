@@ -1,0 +1,212 @@
+#!/bin/bash
+# bitos-clean — BitOS Clean: smart cleaning & maintenance suite for your terminal
+# A bitos.space project · https://bitos.space
+# Platforms: macOS · Linux · WSL · Windows (Git Bash)
+set +e
+
+VERSION="3.0.0"
+BASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# load order: platform (detection) -> logger -> config -> ui -> safe_delete -> modules
+. "$BASE_DIR/src/core/platform.sh" 2>/dev/null || { echo "error: cannot load src/core/platform.sh"; exit 1; }
+. "$BASE_DIR/src/core/logger.sh"   2>/dev/null || { echo "error: cannot load src/core/logger.sh"; exit 1; }
+load_config
+. "$BASE_DIR/src/core/ui.sh"          2>/dev/null || { echo "error: cannot load src/core/ui.sh"; exit 1; }
+. "$BASE_DIR/src/core/safe_delete.sh" 2>/dev/null || { echo "error: cannot load src/core/safe_delete.sh"; exit 1; }
+. "$BASE_DIR/src/modules/disk.sh"      2>/dev/null || { echo "error: cannot load src/modules/disk.sh"; exit 1; }
+. "$BASE_DIR/src/modules/system.sh"    2>/dev/null || { echo "error: cannot load src/modules/system.sh"; exit 1; }
+. "$BASE_DIR/src/modules/xcode.sh"     2>/dev/null || { echo "error: cannot load src/modules/xcode.sh"; exit 1; }
+. "$BASE_DIR/src/modules/android.sh"   2>/dev/null || { echo "error: cannot load src/modules/android.sh"; exit 1; }
+. "$BASE_DIR/src/modules/developer.sh" 2>/dev/null || { echo "error: cannot load src/modules/developer.sh"; exit 1; }
+. "$BASE_DIR/src/modules/extras.sh"    2>/dev/null || { echo "error: cannot load src/modules/extras.sh"; exit 1; }
+
+log "=== BitOS Clean v$VERSION [$PLATFORM] started (args: $*) ==="
+
+# restore cursor on any exit / interrupt
+trap '_show_cursor' EXIT
+trap 'spin_stop; echo; warn "Interrupted."; print_summary; exit 130' INT
+
+# ---------- scan engine ----------
+_module_title() {
+  case "$1" in
+    system)    echo "System Junk ($PLATFORM_BADGE)" ;;
+    xcode)     echo "Xcode / iOS Development" ;;
+    android)   echo "Android / Gradle" ;;
+    developer) echo "Developer Tools" ;;
+    extras)    echo "Extras — backups, VMs, project deps, downloads" ;;
+  esac
+}
+
+_normalize_module() { # accept old short aliases
+  case "$1" in
+    dev)  echo "developer" ;;
+    extra) echo "extras" ;;
+    *)    echo "$1" ;;
+  esac
+}
+
+scan_one() { # $1 module  $2 step label ("Scanning xcode (2/5)" or empty)
+  local m="$1" msg="${2:-Scanning $1…}"
+  if ! module_enabled "$m"; then
+    section "$(_module_title "$m")"
+    info "skipped — macOS only"
+    TOTAL_KB=0
+    return 0
+  fi
+  reset_rows
+  spin_start "$msg"
+  scan_$m
+  spin_stop
+  render_module "$(_module_title "$m")"
+}
+
+smart_scan() { # $1 = "ask-to-clean" | "report-only"
+  local mode="$1" grand=0 m i=0
+  local mods total
+  mods=$(enabled_modules)
+  total=$(echo "$mods" | wc -w | tr -d ' ')
+  for m in $mods; do
+    i=$((i+1))
+    scan_one "$m" "Scanning ${m} (${i}/${total})"
+    grand=$((grand + TOTAL_KB))
+  done
+  echo; hr
+  printf "  ${B}${CYAN}Smart Scan total: %s${R} reclaimable\n" "$(fmt_size "$grand")"
+  hr
+  if [ "$mode" = "ask-to-clean" ]; then
+    if ask "Clean all SAFE items now? (caches/logs/DerivedData/Gradle — all regenerable)" y; then
+      local n=0
+      for m in $mods; do
+        n=$((n+1))
+        safe_clean_$m 2>/dev/null
+      done
+      [ "$DRY_RUN" = "1" ] && warn "Dry-run — nothing was actually deleted."
+    else
+      info "Skipped. Use the menu for fine-grained control."
+    fi
+  fi
+}
+
+# ---------- help ----------
+usage() {
+  cat <<EOF
+  BitOS Clean v$VERSION — smart cleaning suite  [$PLATFORM_BADGE]
+  A bitos.space project · https://bitos.space
+
+  USAGE
+    bitos-clean                    interactive menu (default)
+    bitos-clean --scan             smart scan — report only, deletes nothing
+    bitos-clean --clean <module>   clean one module (interactive confirm)
+    bitos-clean --clean all        clean every module
+
+  MODULES
+    system     user caches, logs, trash, DNS flush (all platforms)
+    xcode      DerivedData, archives, sims, duplicate runtimes (macOS only)
+    android    Gradle caches, project build dirs (all platforms)
+    developer  brew, npm/pnpm/pip, Go, Cargo, Docker, apt/dnf (all platforms)
+    extras     backups, node_modules/rust/dart dirs, downloads, VMs
+    disk       (menu only) disk usage report + large file finder
+
+  OPTIONS
+    --yes, -y        accept defaults non-interactively
+    --dry-run        show what would be deleted without deleting
+    --no-color       disable colors (also honors \$NO_COLOR)
+    --help, -h       this help      --version, -v  version
+
+  CONFIG  ~/.bitos-clean.conf (optional — overrides src/config/defaults.conf)
+    PROJECT_ROOTS="/path/one /path/two"   extra project dirs to scan
+    CLEAN_AGE_DAYS=30                     age threshold for old files
+
+  NOTES
+    · user-level only — no sudo (except opt-in DNS/journal/TM actions)
+    · every deletion is logged to logs/bitos-clean-<timestamp>.log
+    · cross-platform: macOS, Linux, WSL, Windows (Git Bash)
+EOF
+}
+
+# ---------- menu ----------
+menu() {
+  while true; do
+    clear
+    banner
+    df -h / 2>/dev/null | awk 'NR==2 {printf "  Disk: %s used of %s (%s free)\n", $3, $2, $4}'
+    [ -n "$CONFIG_ROOTS" ] && [ ${#CONFIG_ROOTS[@]} -gt 0 ] && \
+      info "project roots: ${CONFIG_ROOTS[*]}"
+    cat <<EOF
+  ────────────────────────────────────────────────
+   1) Smart Scan & Clean      ${B}recommended${R}
+   2) System Junk              (caches, logs, trash)
+EOF
+    if [ "$PLATFORM" = "macos" ]; then
+      echo "   3) Xcode / iOS              (DerivedData, simulators, runtimes)"
+    else
+      echo "   ${DIM}3) Xcode / iOS              (macOS only — hidden)${R}"
+    fi
+    cat <<EOF
+   4) Android / Gradle         (caches, build dirs)
+   5) Developer Tools          (brew, npm, pip, docker…)
+   6) Disk Analyzer            (usage & big files)
+   7) Extras                   (backups, VMs, node_modules, downloads)
+   h) Help & safety notes
+   q) Quit
+  ────────────────────────────────────────────────
+EOF
+    read -p "  Select: " choice
+    case "$choice" in
+      1) clear; banner; smart_scan ask-to-clean; pause_enter ;;
+      2) clear; scan_one system;       clean_system;       pause_enter ;;
+      3) clear; scan_one xcode;        clean_xcode;        pause_enter ;;
+      4) clear; scan_one android;      clean_android;      pause_enter ;;
+      5) clear; scan_one developer;    clean_developer;    pause_enter ;;
+      6) clear; clean_disk_menu ;;
+      7) clear; scan_one extras;       clean_extras;       pause_enter ;;
+      h|H) clear; usage; pause_enter ;;
+      q|Q|quit) break ;;
+      *) warn "Invalid choice"; read -p "" _ ;;
+    esac
+  done
+  print_summary
+}
+
+# ---------- CLI ----------
+MODE="" TARGET=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --scan|-s)    MODE="scan" ;;
+    --clean|-c)   shift; MODE="clean"; TARGET="$(_normalize_module "${1:-}")" ;;
+    --yes|-y)     AUTO_YES=1 ;;
+    --dry-run)    DRY_RUN=1 ;;
+    --no-color)   NO_COLOR=1 ;;
+    --help|-h)    usage; exit 0 ;;
+    --version|-v) echo "BitOS Clean v$VERSION [$PLATFORM_BADGE] — bitos.space"; exit 0 ;;
+    *) err "unknown option: $1"; usage; exit 1 ;;
+  esac
+  shift
+done
+
+case "$MODE" in
+  scan)
+    banner
+    smart_scan report-only
+    info "Reclaim with: bitos-clean --clean <module>  (or the interactive menu)"
+    log "scan complete"
+    ;;
+  clean)
+    banner
+    case "$TARGET" in
+      system|android|developer|extras)
+        scan_one "$TARGET"; clean_$TARGET ;;
+      xcode)
+        scan_one xcode; clean_xcode ;;
+      all)
+        smart_scan ask-to-clean
+        ask "Also run the riskier optional cleans (archives, node_modules, konan, Go/Cargo/Docker)?" n && {
+          clean_xcode; clean_android; clean_developer; clean_extras; } ;;
+      *) err "unknown module '$TARGET' — use: system|xcode|android|developer|extras|all"; usage; exit 1 ;;
+    esac
+    print_summary
+    ;;
+  "")
+    menu
+    ;;
+esac
